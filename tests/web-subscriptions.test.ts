@@ -138,3 +138,25 @@ test("web ChatGPT login supplies only an opaque browser action; cancel/replaceme
 		assert(target.searchParams.has("state")); assert(target.searchParams.has("code_challenge"));
 	} finally { owner.close(); await fs.rm(scratch, { recursive: true, force: true }); }
 });
+
+test("browser navigation starts a fresh ChatGPT request and accepts a private return only once", async () => {
+	const reply = await subscriptionControlsResponse(request({ providerId: "chatgpt", op: "login" }));
+	const { browserAction } = await reply.json();
+	const browser = new Request(new URL(browserAction, request().url), { headers: { "sec-fetch-site": "same-origin", "sec-fetch-mode": "navigate" } });
+	try {
+		const response = await subscriptionBrowserResponse(browser);
+		assert.equal(response.status, 200);
+		assert.equal((await subscriptionBrowserResponse(browser)).status, 410);
+		const target = new URL(response.headers.get("refresh")!.slice("0; url=".length));
+		assert.equal(target.origin, "https://auth.openai.com");
+		const callback = new URL(target.searchParams.get("redirect_uri")!);
+		callback.search = new URLSearchParams({ state: target.searchParams.get("state")!, error: "access_denied" }).toString();
+		const submit = () => {
+			const req = request({ providerId: "chatgpt", op: "submitCallback", callback: callback.href });
+			req.headers.set("sec-fetch-site", "same-origin");
+			return subscriptionControlsResponse(req);
+		};
+		assert.equal((await submit()).status, 200);
+		assert.equal((await submit()).status, 400);
+	} finally { webSubscriptionOwner().chatgpt.cancelLogin(); }
+});

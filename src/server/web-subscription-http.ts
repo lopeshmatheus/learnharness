@@ -40,6 +40,11 @@ export async function subscriptionControlsResponse(request: Request): Promise<Re
 		const fields = command as Record<string, unknown>;
 		const providerId = fields.providerId;
 		if (providerId !== "chatgpt" && !NATIVE_SUBSCRIPTIONS.some((provider) => provider.providerId === providerId)) return error("Unsupported connection.", 400);
+		if (providerId === "chatgpt" && fields.op === "submitCallback") {
+			if (request.headers.get("sec-fetch-site") !== "same-origin" || typeof fields.callback !== "string" ||
+				!webSubscriptionOwner().chatgpt.submitCallback(fields.callback)) return error("Invalid or expired sign-in return.", 400);
+			return Response.json({ accepted: true }, { headers: HEADERS });
+		}
 		const allowed = providerId === "chatgpt" ? ["login", "cancel", "select", "disconnect", "logout", "consent"] : ["login", "cancel", "respond", "open", "retry", "disconnect", "consent"];
 		if (typeof fields.op !== "string" || !allowed.includes(fields.op)) return error("Unsupported control.", 400);
 		return Response.json(await webSubscriptionOwner().control(providerId as string, fields, subscriptionRequestOrigin(request)!), { headers: HEADERS });
@@ -53,9 +58,18 @@ export async function subscriptionBrowserResponse(request: Request): Promise<Res
 	if (!webSubscriptionsEnabled()) return error("Unavailable.", 404);
 	const origin = subscriptionRequestOrigin(request);
 	if (!origin || (request.method === "POST" ? !authorized(request) : request.headers.get("sec-fetch-site") !== "same-origin")) return error("Open sign-in from LearnHarness.", 403);
+	if (request.method === "GET" && request.headers.get("sec-fetch-mode") !== "navigate") return error("Use a browser tab.", 403);
 	const id = new URL(request.url).searchParams.get("id");
 	if (!id || !/^[0-9a-f-]{36}$/.test(id)) return error("This sign-in action is no longer available.", 410);
 	const target = await webSubscriptionOwner().takeBrowserAction(id, origin);
 	if (!target) return error("This sign-in action is no longer available.", 410);
+	// Start a fresh navigation so Chromium client-hint retries at the provider
+	// never replay the consumed, single-use LearnHarness launch URL.
+	if (request.method === "GET" && new URL(target).origin === "https://auth.openai.com") {
+		return new Response("<!doctype html><meta charset=utf-8><title>ChatGPT</title>Opening ChatGPT…", {
+			headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8", Refresh: "0; url=" + target,
+				"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" },
+		});
+	}
 	return new Response(null, { status: 303, headers: { ...HEADERS, Location: target } });
 }

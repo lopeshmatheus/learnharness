@@ -793,3 +793,22 @@ test("private leases bind active account, authority revision and raw visible mod
 		assert.equal((await f.rawLease(false, expected)).accountId, catalog.accountId);
 	} finally { f.service.close(); }
 });
+
+test("remote return uses only the active loopback URI, state and one-time code", async () => {
+	const f = fixture();
+	try {
+		await f.service.login();
+		const callback = new URL(f.url.searchParams.get("redirect_uri")!);
+		callback.search = new URLSearchParams({ state: f.url.searchParams.get("state")!, code: "scratch-code", client_id: "oaiapp_scratch" }).toString();
+		const raw = callback.href;
+		for (const invalid of [raw.replace("127.0.0.1", "example.org"), raw + "&code=again", raw.replace("state=", "state=bad"), raw + "#fragment", raw.replace("code=", "missing=")]) {
+			assert.equal(f.service.submitCallback(invalid), false);
+		}
+		assert.equal(f.requests.length, 0);
+		assert.equal(f.service.submitCallback(raw), true);
+		assert.equal(f.service.submitCallback(raw), false);
+		await f.changed.promise;
+		assert.equal((await f.service.lease(false)).accessToken, "scratch-oauth-token");
+		assert.equal(f.service.submitCallback(raw), false);
+	} finally { f.service.close(); }
+});

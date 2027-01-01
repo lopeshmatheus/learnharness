@@ -9,9 +9,39 @@ import { useChatGPTBridge } from "./subscription-client";
 import type { CloseOutcome } from "@/components/interaction-layers";
 
 export const CHATGPT_NOTICE = "LearnHarness stores your ChatGPT account details and credentials in an unencrypted local file on this device. When this connection is used, relevant conversation context, learning material, and tool results are sent directly to OpenAI. ChatGPT plan limits apply; any additional credits are authorized and managed in ChatGPT, not LearnHarness.";
-export function chatGPTNotice(web = false): string { return web ? `${CHATGPT_NOTICE.replace("on this device", "on the machine running LearnHarness")} Complete ChatGPT sign-in in a browser on that same machine.` : CHATGPT_NOTICE; }
+export function chatGPTNotice(web = false): string { return web ? `${CHATGPT_NOTICE.replace("on this device", "on the machine running LearnHarness")} On a remote device, return here after signing in to finish the connection.` : CHATGPT_NOTICE; }
 export const CHATGPT_BACKGROUND_HINT = "Background work counts toward your ChatGPT plan usage.";
 const BACKGROUND_LABEL = "Allow background use for all ChatGPT accounts";
+function RemoteReturn() {
+	const [message, setMessage] = useState("");
+	const [sending, setSending] = useState(false);
+	return <form className="mt-3 space-y-2 text-sm" onSubmit={async (event) => {
+		event.preventDefault();
+		if (sending) return;
+		const input = event.currentTarget.elements.namedItem("callback") as HTMLInputElement;
+		const callback = input.value.trim();
+		input.value = "";
+		if (!/^http:\/\/127\.0\.0\.1:\d+\/auth\/callback\?/.test(callback)) {
+			setMessage("Copie o endereço completo da página 127.0.0.1."); return;
+		}
+		setSending(true);
+		try {
+			const response = await fetch("/api/subscriptions", {
+				method: "POST", cache: "no-store", redirect: "error",
+				headers: { "Content-Type": "application/json", "x-learnharness-subscriptions": "1" },
+				body: JSON.stringify({ providerId: "chatgpt", op: "submitCallback", callback }),
+			});
+			setMessage(response.ok ? "Verificando a conta…" : "Endereço inválido ou expirado. Confira a aba de login e tente novamente.");
+		} catch { setMessage("Verifique a conexão com o Tailscale e tente novamente."); }
+		finally { setSending(false); }
+	}}>
+		<p>Se a aba de login mostrar erro em 127.0.0.1 após a autorização, copie o endereço completo da barra do navegador e cole abaixo. Esse link é privado. Não o compartilhe.</p>
+		<input className="w-full rounded border bg-background p-2 text-base" name="callback" type="text" inputMode="url" aria-label="Endereço de retorno" placeholder="Cole o endereço de retorno" required autoComplete="off" autoCapitalize="none" spellCheck={false} />
+		<Button type="submit" disabled={sending}>Concluir login</Button>
+		{message && <p role="status">{message}</p>}
+	</form>;
+}
+
 const REVOCATION_WARNING = "Account disconnected locally. Remote revocation could not be confirmed.";
 export const CHATGPT_DISCONNECT_COPY = { title: "Disconnect account?", body: "This removes the saved account and its credentials from this device." };
 const empty: ChatGPTStatus = { available: false, pending: false, allowBackgroundUse: true, activeId: null, accounts: [], error: null };
@@ -293,6 +323,7 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 					<a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" className="underline underline-offset-2">Manage usage</a>
 				</div>
 				{!status.available && <p className="mt-3 text-xs text-muted-foreground">ChatGPT sign-in is available only in the desktop app. API-key connections remain available here.</p>}
+				{web && status.pending && <RemoteReturn />}
 				{status.pending && <p role="status" className="mt-3 text-xs text-muted-foreground">Waiting for browser sign-in…</p>}
 				{context.error && <p role="alert" className="mt-3 text-xs text-error">{context.error}</p>}
 				{dialog.kind === "manage" && managed && <div className="mt-4 flex flex-wrap items-center justify-between gap-3" data-testid="chatgpt-account-strip">

@@ -304,11 +304,27 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				res.setHeader("Content-Security-Policy", "default-src 'none'");
 				res.setHeader("Referrer-Policy", "no-referrer");
 				if (req.method !== "GET" || callback.origin !== new URL(redirectUri).origin || callback.pathname !== "/auth/callback" || req.headers.host !== new URL(redirectUri).host || consumed) { res.writeHead(404).end(); return; }
+				if (!accept(callback, res)) res.writeHead(400).end("Sign-in could not be verified.");
+			});
+			// Both transports consume the same one-shot attempt. Never fetch a pasted URL.
+			function accept(callback, res) {
+				if (consumed || pending?.abort !== abort || abort.signal.aborted) return false;
 				const params = callback.searchParams;
-				// Reject duplicate parameters and unsolicited callbacks without consuming a valid pending attempt.
-				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) { res.writeHead(400).end("Sign-in could not be verified."); return; }
+				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) return false;
 				consumed = true;
-				res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end("Return to LearnHarness to view the sign-in result. You may close this tab.");
+				res?.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end("Return to LearnHarness to view the sign-in result. You may close this tab.");
+				void exchange(params);
+				return true;
+			}
+			if (pending?.abort !== abort) { cleanup(); return snapshot(); }
+			pending.submit = (raw) => {
+				if (typeof raw !== "string" || !raw.startsWith(redirectUri + "?") || raw.includes("#")) return false;
+				const callback = new URL(raw);
+				const params = callback.searchParams;
+				if (!params.has("error") && (!params.get("code") || !(params.get("client_id") || selected?.clientId))) return false;
+				return accept(callback);
+			};
+			async function exchange(params) {
 				cleanup();
 				try {
 					if (params.has("error")) throw fail(params.get("error") === "access_denied" ? "cancelled" : "identity");
@@ -345,7 +361,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 					lastError = planScopes(tokens) ? null : publicError(fail("scope"));
 				} catch (err) { if (!abort.signal.aborted) lastError = publicError(err); }
 				finally { if (pending?.abort === abort) pending = null; finish(); notify(); }
-			});
+			}
 			timer = setTimeout(() => cancel("timeout"), timeoutMs);
 			const url = new URL(AUTHORIZE);
 			url.search = new URLSearchParams({
@@ -564,7 +580,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	function close() { closed = true; pending?.cancel(); stop(); }
 	function pause() { paused = true; pending?.cancel(); stop(); notify(); }
 	function resume() { paused = false; if (!storageDenied) suspended = false; notify(); }
-	return { status, login, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
+	return { status, login, submitCallback: (raw) => pending?.submit?.(raw) ?? false, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
 }
 
 module.exports = { createChatGPT, fileStore, publicError, allowedAuthEndpoint, SCOPES, validateState };
