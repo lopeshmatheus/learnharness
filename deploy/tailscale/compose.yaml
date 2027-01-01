@@ -1,0 +1,37 @@
+name: learnharness
+services:
+  app:
+    image: node:24-slim
+    user: "1000:1000"
+    init: true
+    restart: unless-stopped
+    working_dir: /app
+    command: ["node", "server.js"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=256m
+      - /app/.next/cache:uid=1000,gid=1000,size=128m
+    volumes:
+      - ./runtime:/app:ro
+      - ./state:/state
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      HOME: /state
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      LH_ALLOWED_HOSTS: ${LH_HOST:?set LH_HOST}
+      LH_DATA_DIR: /state/data
+      LH_AUTH_FILE: /state/auth.json
+  gateway:
+    image: nginx:alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["127.0.0.1:18562:8080"]
+    environment:
+      LH_LOGIN: ${LH_LOGIN:?set LH_LOGIN}
+      LH_HOST: ${LH_HOST:?set LH_HOST}
+    volumes:
+      - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro

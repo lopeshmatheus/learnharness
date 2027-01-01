@@ -1,0 +1,7 @@
+{
+  "name": "LearnHarness",
+  "short_name": "LearnHarness",
+  "display": "standalone",
+  "start_url": "/",
+  "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+}

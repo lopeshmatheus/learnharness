@@ -167,7 +167,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
 		const stored = localStorage.getItem(STORAGE_KEY);
 		// Default: open (first run introduces the sidebar).
-		setOpen(stored === null ? true : stored === "1");
+		setOpen(stored === null ? IS_ELECTRON || window.innerWidth >= 768 : stored === "1");
 		setMounted(true);
 		return () => off?.();
 	}, []);

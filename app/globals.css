@@ -1479,3 +1479,31 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 	.lh-source-highlight,
 	.lh-focus-flash { animation-timing-function: step-end; }
 }
+
+/* Keep the workspace full width when the phone navigation drawer opens. */
+@media (max-width: 767px) {
+  [data-lh-panel="sidebar"] {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    max-width: 100vw;
+  }
+  [data-lh-panel="sidebar"][aria-hidden="false"] {
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 35%);
+  }
+  .settings-dialog-pop:has([data-testid="settings-nav"]) {
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+  div:has(> [data-testid="settings-nav"]) { flex-direction: column; }
+  [data-testid="settings-nav"] {
+    width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+    border-bottom: 1px solid var(--border);
+  }
+  [data-testid="settings-nav"] hr { display: none; }
+  [data-testid="settings-nav"] button { min-height: 44px; }
+  input, textarea, select { font-size: 16px; }
+}
