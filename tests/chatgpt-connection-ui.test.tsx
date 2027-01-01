@@ -600,3 +600,25 @@ test("browser-only sign-in is disabled; foreground toolbar has no plan badge or 
  fixture(connected(false)); await mount(<ModelControl />); assert.match(byTest("stats-model").textContent!, /gpt/i);
  assert(!document.body.textContent?.includes("Using ChatGPT plan")); assert(!document.body.textContent?.includes("Enable background use"));
 });
+
+test("web reload can resume and cancel a pending login without starting another authorization", async () => {
+ delete window.lh;
+ const operations: string[] = [];
+ let status = { ...disconnected(), pending: true };
+ globalThis.fetch = async (_url, init) => {
+  if (init?.method === "POST") {
+   operations.push(JSON.parse(String(init.body)).op);
+   status = { ...status, pending: false };
+   return Response.json({ value: status });
+  }
+  return Response.json({ chatgpt: status });
+ };
+ await mount();
+ await click(button("Retomar login"));
+ assert(document.querySelector('[aria-label="Endereço de retorno"]'));
+ assert.deepEqual(operations, []);
+ await click(button("Cancel"));
+ assert.deepEqual(operations, ["cancel"]);
+ assert(!document.querySelector('[aria-label="Endereço de retorno"]'));
+ assert(!button("Connect").disabled);
+});

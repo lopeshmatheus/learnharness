@@ -61,6 +61,7 @@ function replyError(value: unknown): string {
 }
 const Context = createContext({
 	status: empty,
+	resumable: false,
 	busy: false,
 	error: null as string | null,
 	inlineError: null as string | null,
@@ -164,8 +165,14 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		};
 		void refresh();
 		const off = bridge?.onChange(() => void refresh());
-		return () => { mounted.current = false; generation.current++; loginAttempt.current = null; off?.(); };
-	}, [bridge]);
+		// Mobile browsers can suspend the event stream while the sign-in tab is open.
+		const resume = () => { if (!document.hidden) void refresh(); };
+		if (web) document.addEventListener("visibilitychange", resume);
+		return () => {
+			if (web) document.removeEventListener("visibilitychange", resume);
+			mounted.current = false; generation.current++; loginAttempt.current = null; off?.();
+		};
+	}, [bridge, web]);
 
 	const managed = dialog?.kind === "manage" ? status.accounts.find((a) => a.id === dialog.accountId) ?? dialog.account : undefined;
 	const managedPresent = !!managed && status.accounts.some((a) => a.id === managed.id);
@@ -178,7 +185,22 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		setRegistration(accountId);
 		setError(null);
 		setDismissedError(status.error);
-		showDialog({ kind: "connect" });
+		const owner: Dialog = { kind: "connect" };
+		showDialog(owner);
+		// Reattach to the server attempt after a tab reload. Never launch a
+		// second authorization or change the saved background-use preference.
+		if (web && statusRef.current.pending) {
+			loginAttempt.current = {
+				generation: ++generation.current, dialog: owner, registration: "",
+				background: statusRef.current.allowBackgroundUse, backgroundDirty: false,
+				pending: true, phase: "pending",
+			};
+			operation.current = "login";
+			setBusy(true);
+			void bridge?.status().then((next) => {
+				if (mounted.current && loginAttempt.current?.dialog === owner && statusRef.current.pending) receive.current(next);
+			}).catch(() => { if (mounted.current && loginAttempt.current?.dialog === owner) setError(CONTROL_ERROR); });
+		}
 	}
 	function close(): CloseOutcome {
 		if (operation.current === "disconnect" || operation.current === "change" || operation.current === "cancel") return "blocked";
@@ -277,6 +299,7 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 		// completion, failure, or explicit cancellation releases the attempt.
 	}
 	const context = {
+		resumable: web && status.pending && !busy,
 		status, busy, error: warning ? null : visibleError, inlineError: dialog || warning ? null : visibleError, warning: dialog?.kind === "warning" ? null : warning,
 		connect: openConnect,
 		manage: (id: string) => {
@@ -338,7 +361,7 @@ export function ChatGPTUIProvider({ children }: { children: React.ReactNode }) {
 				</div>}>
 					{dialog.kind === "manage" && managedPresent && managed && !managed.connected && managed.canSignInAgain === true && status.available && <Button variant="outline" size="sm" disabled={busy || status.pending || !status.available} onClick={() => openConnect(managed.id)}>Sign in again</Button>}
 					<Button variant={dialog.kind === "manage" ? "outline" : "ghost"} size="sm" onClick={close} disabled={busy && operation.current !== "login"}>{dialog.kind === "connect" ? "Cancel" : "Close"}</Button>
-					{dialog.kind === "connect" && <ContinueButton onClick={() => void login()} disabled={!status.available || busy || status.pending} testid="chatgpt-proceed" />}
+					{dialog.kind === "connect" && !(web && status.pending) && <ContinueButton onClick={() => void login()} disabled={!status.available || busy || status.pending} testid="chatgpt-proceed" />}
 				</ConnectionFooter>
 			</>}
 		</AccountDialog>}
@@ -364,7 +387,10 @@ export function ChatGPTConnection({ labelClassName }: { setup?: boolean; labelCl
 	const active = ui.status.accounts.find((a) => a.id === ui.status.activeId && a.connected);
 	const accounts = ui.status.accounts.filter((a) => a.connected);
 	return <div className="flex flex-col gap-2" data-testid="chatgpt-connection">
-		<ConnectionRow label="ChatGPT" labelClassName={labelClassName} actionTestid={active ? undefined : "chatgpt-login"} action={active ? "Manage…" : "Connect"} disabled={!ui.status.available || ui.busy || ui.status.pending} onAction={() => active ? ui.manage(active.id) : ui.connect()}>
+		<ConnectionRow label="ChatGPT" labelClassName={labelClassName} actionTestid={active && !ui.resumable ? undefined : "chatgpt-login"}
+				action={ui.resumable ? "Retomar login" : active ? "Manage…" : "Connect"}
+				disabled={!ui.status.available || ui.busy || (ui.status.pending && !ui.resumable)}
+				onAction={() => active && !ui.resumable ? ui.manage(active.id) : ui.connect()}>
 			{active && <ThinSelect ariaLabel="ChatGPT account" value={active.id} disabled={ui.busy || ui.status.pending} onChange={ui.select}
 				options={accounts.map(a => ({ value: a.id, label: a.email || "ChatGPT account" }))} />}
 		</ConnectionRow>
